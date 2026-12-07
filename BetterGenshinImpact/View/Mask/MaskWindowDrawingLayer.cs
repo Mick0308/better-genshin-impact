@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
-using System.Linq;
 using System.Windows;
 using System.Windows.Media;
 using BetterGenshinImpact.Core.Mask;
@@ -43,10 +41,6 @@ public sealed class MaskWindowDrawingLayer : FrameworkElement
     private const double BadgeRadiusRatio = 5d / 26d;
 
     private const int MaxCacheSize = 256;
-
-    private static readonly CultureInfo TextCulture = CultureInfo.GetCultureInfo("zh-cn");
-    private static readonly Lazy<Typeface> TextTypeface = new(CreateTextTypeface);
-    private static readonly Lazy<Typeface> NumericTypeface = new(CreateNumericTypeface);
 
     private readonly Dictionary<(Color Color, double Thickness), Pen> _penCache = new();
     private readonly Dictionary<Color, SolidColorBrush> _brushCache = new();
@@ -111,6 +105,9 @@ public sealed class MaskWindowDrawingLayer : FrameworkElement
                     case MaskWindowDrawingText text:
                         DrawText(dc, text, style, metrics, pixelsPerDip);
                         break;
+                    case MaskWindowDrawingTextPanel panel:
+                        DrawTextPanel(dc, panel, metrics, pixelsPerDip, RenderSize);
+                        break;
                 }
             }
         }
@@ -161,13 +158,13 @@ public sealed class MaskWindowDrawingLayer : FrameworkElement
         var textStyle = text.Style;
         var fontSizePx = Math.Max(1, textStyle?.FontSize ?? style.TextFontSize);
         var fontSize = fontSizePx * metrics.PixelToUnitY;
-        var typeface = textStyle?.Numeric == true ? NumericTypeface.Value : TextTypeface.Value;
+        var typeface = textStyle?.Numeric == true ? MaskWindowTypefaces.Numeric.Value : MaskWindowTypefaces.Text.Value;
         var foreground = GetBrush(textStyle?.Foreground ?? style.TextColor);
         var origin = new Point(text.Origin.X * metrics.PixelToUnitX, text.Origin.Y * metrics.PixelToUnitY);
 
         var formattedText = new FormattedText(
             text.Text,
-            TextCulture,
+            MaskWindowTypefaces.TextCulture,
             FlowDirection.LeftToRight,
             typeface,
             fontSize,
@@ -190,10 +187,33 @@ public sealed class MaskWindowDrawingLayer : FrameworkElement
         dc.DrawText(formattedText, origin);
     }
 
+    /// <summary>
+    /// 绘制文字面板：展示区域从捕获像素换算到本层单位，字号从 DIP 换算到本层单位，超出本层范围时平移回可见区域
+    /// </summary>
+    private static void DrawTextPanel(DrawingContext dc, MaskWindowDrawingTextPanel panel, MaskWindowLayerMetrics metrics,
+        double pixelsPerDip, Size layerSize)
+    {
+        var bounds = new Rect(
+            panel.Bounds.X * metrics.PixelToUnitX,
+            panel.Bounds.Y * metrics.PixelToUnitY,
+            panel.Bounds.Width * metrics.PixelToUnitX,
+            panel.Bounds.Height * metrics.PixelToUnitY);
+        Rect? visibleArea = layerSize.Width > 0 && layerSize.Height > 0 ? new Rect(layerSize) : null;
+        MaskWindowTextPanelRenderer.Draw(dc, panel, bounds, panel.Style.FontSize * metrics.DipToUnit,
+            metrics.DipToUnit, pixelsPerDip, visibleArea);
+    }
+
     private Pen GetPen(MaskWindowDrawingStroke stroke, MaskWindowLayerMetrics metrics)
     {
-        var thickness = Math.Max(0, stroke.Thickness) * metrics.DipToUnit;
-        var key = (stroke.Color, thickness);
+        return GetPen(stroke.Color, Math.Max(0, stroke.Thickness) * metrics.DipToUnit);
+    }
+
+    /// <summary>
+    /// 获取缓存的画笔，thickness 为本层单位
+    /// </summary>
+    private Pen GetPen(Color color, double thickness)
+    {
+        var key = (color, thickness);
         if (_penCache.TryGetValue(key, out var pen))
         {
             return pen;
@@ -204,7 +224,7 @@ public sealed class MaskWindowDrawingLayer : FrameworkElement
             _penCache.Clear();
         }
 
-        pen = new Pen(GetBrush(stroke.Color), thickness);
+        pen = new Pen(GetBrush(color), thickness);
         pen.Freeze();
         _penCache[key] = pen;
         return pen;
@@ -226,30 +246,5 @@ public sealed class MaskWindowDrawingLayer : FrameworkElement
         brush.Freeze();
         _brushCache[color] = brush;
         return brush;
-    }
-
-    private static Typeface CreateTextTypeface()
-    {
-        if (Application.Current?.TryFindResource("TextThemeFontFamily") is FontFamily fontFamily)
-        {
-            return fontFamily.GetTypefaces().First();
-        }
-
-        return new FontFamily("Microsoft Yahei UI").GetTypefaces().First();
-    }
-
-    private static Typeface CreateNumericTypeface()
-    {
-        try
-        {
-            var fgi = new FontFamily(new Uri("pack://application:,,,/"), "./Resources/Fonts/Fgi-Regular.ttf#Fgi-Regular")
-                .GetTypefaces()
-                .First();
-            return new Typeface(fgi.FontFamily, fgi.Style, FontWeights.Medium, fgi.Stretch);
-        }
-        catch
-        {
-            return TextTypeface.Value;
-        }
     }
 }
