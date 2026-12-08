@@ -98,7 +98,7 @@ public sealed class CustomHtmlMaskService
             return;
         }
 
-        var windowId = HtmlMaskWindow.Show(new Uri(HtmlPath).AbsoluteUri, PreviewWindowId, DirectoryPath);
+        var windowId = HtmlMaskWindow.Show(new Uri(HtmlPath).AbsoluteUri, PreviewWindowId, DirectoryPath, closeOnTaskEnd: false);
         HtmlMaskWindow.SetClickThrough(windowId, _configService.Get().MaskWindowConfig.CustomHtmlMaskClickThrough);
     }
 
@@ -150,7 +150,7 @@ public sealed class CustomHtmlMaskService
         }
 
         EnsureDefaultHtmlFile();
-        var windowId = HtmlMaskWindow.Show(new Uri(HtmlPath).AbsoluteUri, AutoWindowId, DirectoryPath);
+        var windowId = HtmlMaskWindow.Show(new Uri(HtmlPath).AbsoluteUri, AutoWindowId, DirectoryPath, closeOnTaskEnd: false);
         HtmlMaskWindow.SetClickThrough(windowId, config.CustomHtmlMaskClickThrough);
     }
 

@@ -32,6 +32,8 @@ public partial class HtmlMaskWindow : Window
     private const int MaxWindows = 5;
 
     private readonly string _id;
+    /// <summary>任务收尾时是否关闭；应用管理的常驻遮罩及预览由其所属服务关闭。</summary>
+    private readonly bool _closeOnTaskEnd;
     private readonly string _workDir;
     private readonly string? _virtualHostName;
     private readonly string _pageUrl;
@@ -53,8 +55,9 @@ public partial class HtmlMaskWindow : Window
     /// </summary>
     public bool IsClickThrough => _isClickThrough;
 
-    private HtmlMaskWindow(string url, string? id, string workDir)
+    private HtmlMaskWindow(string url, string? id, string workDir, bool closeOnTaskEnd)
     {
+        _closeOnTaskEnd = closeOnTaskEnd;
         _id = id ?? Guid.NewGuid().ToString("N");
         _workDir = Path.GetFullPath(workDir);
 
@@ -115,7 +118,7 @@ public partial class HtmlMaskWindow : Window
     /// <summary>
     /// 显示HTML遮罩窗口
     /// </summary>
-    public static string Show(string url, string? id, string workDir)
+    public static string Show(string url, string? id, string workDir, bool closeOnTaskEnd = true)
     {
         // 创建窗口前检查运行时，缺失时提示用户并让脚本收到明确的错误
         if (!WebViewRuntime.IsAvailable)
@@ -139,7 +142,7 @@ public partial class HtmlMaskWindow : Window
                 throw new InvalidOperationException($"最多同时打开 {MaxWindows} 个HTML遮罩窗口");
             }
 
-            var window = new HtmlMaskWindow(url, id, workDir);
+            var window = new HtmlMaskWindow(url, id, workDir, closeOnTaskEnd);
             string wid = window.MaskId;
             _windows[wid] = window;
             window.Closed += (_, _) =>
@@ -186,6 +189,15 @@ public partial class HtmlMaskWindow : Window
         foreach (var kvp in _windows)
         {
             kvp.Value.Dispatcher.Invoke(() => kvp.Value.Close());
+        }
+    }
+
+    /// <summary>仅关闭任务所属的 HTML 遮罩，保留应用的常驻遮罩与编辑预览。</summary>
+    public static void CloseTaskWindows()
+    {
+        foreach (var window in _windows.Values.Where(window => window._closeOnTaskEnd))
+        {
+            window.Dispatcher.Invoke(() => window.Close());
         }
     }
 

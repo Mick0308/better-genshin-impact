@@ -26,8 +26,8 @@ public sealed partial class PuloniaTaskService
     /// </summary>
     internal Func<CancellationToken, Task<PuloniaGameTaskLease>> GameLeaseFactory
     {
-        get => _localNodes.AcquireLeaseAsync;
-        init => _localNodes.AcquireLeaseAsync = value;
+        get => ct => _localNodes.AcquireLeaseAsync(ct, false);
+        init => _localNodes.AcquireLeaseAsync = (ct, _) => value(ct);
     }
 
     /// <summary>

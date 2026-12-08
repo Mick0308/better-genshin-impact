@@ -22,7 +22,7 @@ internal sealed class PuloniaLocalNodeRunner
     /// <summary>
     /// 取得游戏输入所有权与运行环境的入口；默认使用游戏任务协调器，单元测试可替换为不触碰游戏的租约。
     /// </summary>
-    internal Func<CancellationToken, Task<PuloniaGameTaskLease>> AcquireLeaseAsync { get; set; }
+    internal Func<CancellationToken, bool, Task<PuloniaGameTaskLease>> AcquireLeaseAsync { get; set; }
 
     /// <summary>
     /// 建立本地节点执行入口。
@@ -54,7 +54,7 @@ internal sealed class PuloniaLocalNodeRunner
         string? accountId, CancellationToken ct)
     {
         // 1. 游戏节点取得输入所有权与运行环境；纯任务不触碰游戏
-        using var lease = requiresGameSession ? await AcquireLeaseAsync(ct).ConfigureAwait(false) : null;
+        using var lease = requiresGameSession ? await AcquireLeaseAsync(ct, true).ConfigureAwait(false) : null;
         // 2. 指定账户的运行：取得输入后重新核验实际 UID，身份不符时不进入业务
         if (lease is not null && expectedUid is not null)
             await VerifyAsync(lease.Runtime, expectedUid, ct).ConfigureAwait(false);
@@ -83,7 +83,7 @@ internal sealed class PuloniaLocalNodeRunner
                               ?? throw new PuloniaGenshinAccountException("当前实例没有账户切换能力。", new InvalidOperationException());
         // 1. 账户准备同样需要独占游戏输入；环境无法准备时按账户失败处理，不进入业务
         PuloniaGameTaskLease preparedLease;
-        try { preparedLease = await AcquireLeaseAsync(ct).ConfigureAwait(false); }
+        try { preparedLease = await AcquireLeaseAsync(ct, false).ConfigureAwait(false); }
         catch (Exception ex) when (ex is not OperationCanceledException)
         { throw new PuloniaGenshinAccountException("无法准备账户的游戏环境：" + ex.Message, ex); }
         using var lease = preparedLease;
@@ -115,7 +115,7 @@ internal sealed class PuloniaLocalNodeRunner
             return null;
         try
         {
-            using var lease = await AcquireLeaseAsync(ct).ConfigureAwait(false);
+            using var lease = await AcquireLeaseAsync(ct, false).ConfigureAwait(false);
             return await _accountSwitcher.TryReadUidAsync(lease.Runtime, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

@@ -1,6 +1,7 @@
 using BetterGenshinImpact.Pulonia.Executors;
 using BetterGenshinImpact.Pulonia.Models;
 using BetterGenshinImpact.Pulonia.Services;
+using BetterGenshinImpact.GameTask.Runtime;
 using Newtonsoft.Json.Linq;
 
 namespace BetterGenshinImpact.UnitTest.Pulonia;
@@ -8,6 +9,44 @@ namespace BetterGenshinImpact.UnitTest.Pulonia;
 /// <summary>本地节点的 UID 核验边界，不接触真实游戏。</summary>
 public sealed class PuloniaLocalNodeRunnerTests
 {
+    /// <summary>账户切换必须能在登录页运行，只读 UID 探测也不能隐式点击登录页面。</summary>
+    [Fact]
+    public async Task AccountOperationsDoNotWaitForAutomaticEntry()
+    {
+        var acquired = 0;
+        var released = 0;
+        var runner = new PuloniaLocalNodeRunner(new PuloniaGameTaskCoordinator(null!), new AccountSwitcher())
+        {
+            AcquireLeaseAsync = (_, waitForMainUi) =>
+            {
+                Assert.False(waitForMainUi);
+                acquired++;
+                return Task.FromResult(new PuloniaGameTaskLease(null!, () => released++));
+            }
+        };
+
+        Assert.Equal("100000001", await runner.PrepareAccountAsync(new PuloniaGenshinAccountProfile(), null,
+            () => { }, CancellationToken.None));
+        Assert.Equal("100000001", await runner.TryReadUidAsync(CancellationToken.None));
+        Assert.Equal(2, acquired);
+        Assert.Equal(acquired, released);
+    }
+
+    /// <summary>返回固定 UID 的切号器，用于验证准备流程不等待真实游戏界面。</summary>
+    private sealed class AccountSwitcher : IPuloniaGenshinAccountSwitcher
+    {
+        /// <inheritdoc />
+        public Task<string> PrepareAsync(GameRuntime runtime, PuloniaGenshinAccountProfile account,
+            Action switchStarted, CancellationToken ct) => Task.FromResult("100000001");
+        /// <inheritdoc />
+        public Task VerifyAsync(GameRuntime runtime, string expectedUid, CancellationToken ct) => Task.CompletedTask;
+        /// <inheritdoc />
+        public Task<string?> TryReadUidAsync(GameRuntime runtime, CancellationToken ct) => Task.FromResult<string?>("100000001");
+        /// <inheritdoc />
+        public Task<(string Uid, string ImagePath)> CaptureCurrentAccountAsync(GameRuntime runtime,
+            string accountId, CancellationToken ct) => throw new NotSupportedException();
+    }
+
     /// <summary>缺少核验能力时拒绝指定 UID 的游戏任务；其他任务保持原有行为。</summary>
     [Theory]
     [InlineData(true, "100000001", true)]
@@ -20,8 +59,9 @@ public sealed class PuloniaLocalNodeRunnerTests
         var released = 0;
         var runner = new PuloniaLocalNodeRunner(new PuloniaGameTaskCoordinator(null!), null)
         {
-            AcquireLeaseAsync = _ =>
+            AcquireLeaseAsync = (_, waitForMainUi) =>
             {
+                Assert.True(waitForMainUi);
                 acquired++;
                 return Task.FromResult(new PuloniaGameTaskLease(null!, () => released++));
             }

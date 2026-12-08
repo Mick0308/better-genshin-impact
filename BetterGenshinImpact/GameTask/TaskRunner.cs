@@ -457,7 +457,7 @@ public class TaskRunner
         InputHub.ReleaseAll();
 
         runtime.MaskWindowDrawingBoard.ClearAll();
-        HtmlMaskWindow.CloseAll();
+        HtmlMaskWindow.CloseTaskWindows();
     }
 
 }

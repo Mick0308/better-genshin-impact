@@ -5,6 +5,7 @@ using BetterGenshinImpact.Core.Input;
 using BetterGenshinImpact.Core.Script;
 using BetterGenshinImpact.GameTask;
 using BetterGenshinImpact.GameTask.Common;
+using BetterGenshinImpact.GameTask.Common.Job;
 using BetterGenshinImpact.GameTask.Runtime;
 using BetterGenshinImpact.View;
 using Microsoft.Extensions.Logging;
@@ -21,6 +22,9 @@ public sealed class PuloniaGameTaskCoordinator
     /// </summary>
     private readonly GameRuntimeService _runtimeService;
 
+    /// <summary>已通过游戏就绪检查的环境；仅在持有全局任务锁时访问，新环境需要重新检查。</summary>
+    private GameRuntime? _readyRuntime;
+
     /// <summary>
     /// 使用游戏运行环境服务建立协调器。
     /// </summary>
@@ -35,7 +39,14 @@ public sealed class PuloniaGameTaskCoordinator
     /// </summary>
     /// <exception cref="InvalidOperationException">当前异步流已经持有任务会话，或无法准备游戏运行环境。</exception>
     /// <exception cref="TimeoutException">等待订阅脚本自动更新超时。</exception>
-    public async Task<PuloniaGameTaskLease> AcquireAsync(CancellationToken ct)
+    public Task<PuloniaGameTaskLease> AcquireAsync(CancellationToken ct) => AcquireAsync(ct, false);
+
+    /// <summary>
+    /// 取得输入租约；普通游戏节点在进入任务模式前等待自动开门完成，账户切换及只读 UID 操作自行处理界面。
+    /// </summary>
+    /// <param name="ct">取消令牌。</param>
+    /// <param name="waitForMainUi">是否确保本次运行环境已进入可执行任务的界面。</param>
+    public async Task<PuloniaGameTaskLease> AcquireAsync(CancellationToken ct, bool waitForMainUi)
     {
         // 会话内已经持有任务锁（信号量不可重入），再次等待会永久挂起；与 TaskRunner 一致直接报错便于定位
         if (GameTaskSessionScope.IsActive)
@@ -54,6 +65,14 @@ public sealed class PuloniaGameTaskCoordinator
             if (runtime is null || runtime.IsStopping)
                 throw new InvalidOperationException("无法准备游戏运行环境。");
             ct.ThrowIfCancellationRequested();
+
+            // 账户探测可能已经启动截图器，因此不能只依据 IsRunning 判断是否需要等待。
+            // 等待时尚未进入任务模式，让用户配置的自动开门触发器继续工作；失败后下次仍需重试。
+            if (waitForMainUi && !ReferenceEquals(_readyRuntime, runtime))
+            {
+                await Task.Run(() => new WaitForGameReadyTask(runtime).Start(ct), ct).ConfigureAwait(false);
+                _readyRuntime = runtime;
+            }
 
             // 自动更新会删除并重新检出用户脚本目录，与 TaskRunner 一样等它结束后再执行节点
             await ScriptRepoUpdater.Instance.WaitForAutoUpdateAsync(ct).ConfigureAwait(false);
@@ -87,6 +106,8 @@ public sealed class PuloniaGameTaskCoordinator
         runtime.MaskWindowMapState.Reset();
         runtime.MaskWindowDrawingBoard.ClearAll();
         runtime.Window.Activate();
+        // 与旧 TaskRunner 一致，获焦后释放残留按键，避免上一段操作的长按污染新节点。
+        InputHub.ReleaseAll();
     }
 
     /// <summary>
@@ -115,7 +136,7 @@ public sealed class PuloniaGameTaskCoordinator
                 {
                     try
                     {
-                        HtmlMaskWindow.CloseAll();
+                        HtmlMaskWindow.CloseTaskWindows();
                     }
                     finally
                     {
