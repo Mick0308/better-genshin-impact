@@ -214,8 +214,8 @@ public sealed class PuloniaTaskTriggerHost(PuloniaTaskStore store, IPuloniaTaskS
 
     /// <summary>
     /// 已有软件配置优先；即使快捷键页面尚未初始化，也不能让计划抢先占用停止键等功能。
-    /// 应用热键由 HotKeyPageViewModel 构造时注册，只在首页或快捷键页创建时发生；命令行 PuloniaRun 启动只打开历史页，
-    /// 此时计划热键会先注册，共享注册表按先到先得会让随后的应用热键注册失败，所以这里按配置预先检查。
+    /// 应用热键由 HotKeyPageViewModel 构造时注册，只在首页或快捷键页创建时发生；命令行 PuloniaRun 也会先初始化首页。
+    /// 仍按配置预先检查，避免计划热键在页面初始化前抢先注册，导致随后的应用热键因共享注册表先到先得而注册失败。
     /// </summary>
     private bool HasApplicationHotkeyConflict(PuloniaTaskTrigger trigger)
     {

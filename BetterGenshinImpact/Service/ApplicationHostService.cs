@@ -112,6 +112,9 @@ public class ApplicationHostService(
             // 主实例与桌面分身：--pulonia-run 同样提交到本实例的队列，打开执行记录页查看进度
             if (cmdOptions.IsPuloniaAction)
             {
+                // 与旧命令行入口一致，先创建首页，初始化遮罩与键鼠监听的运行环境事件订阅及应用快捷键。
+                // 必须在提交计划前完成，避免任务启动运行环境时遗漏 Started 事件；截图器仍由任务按需启动。
+                _ = _navigationWindow.Navigate(typeof(HomePage));
                 _ = _navigationWindow.Navigate(typeof(PuloniaTaskHistoryPage));
                 await serviceProvider.GetRequiredService<Pulonia.Services.PuloniaTaskTriggerHost>().HandleActivationAsync(cmdOptions);
                 return;
