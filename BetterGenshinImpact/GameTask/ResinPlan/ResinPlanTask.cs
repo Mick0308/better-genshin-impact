@@ -84,16 +84,13 @@ public sealed class ResinPlanTask : ISoloTask<ResinPlanParam, ResinPlanData>
         run.Start(stock);
 
         // 1.1 识别活动：移涌活动与幽境危战紊乱爆发期；识别失败按没有活动处理，结束后回到主界面
-        // 开启优先满足活动时用于调度；危战开启时用于判断紊乱爆发期是否已结束。两者都关闭时不打开活动页
-        if (param.EventPriority || param.Stygian.Enabled)
-        {
-            run.Data.Events = await new ResinPlanEventDetector(_runtime).DetectAsync(ct);
-            await SafeReturnMainUiAsync(ct);
-        }
+        // 始终识别活动；活动优先开关决定是否领取，各子任务开关只控制常规刷取
+        run.Data.Events = await new ResinPlanEventDetector(_runtime).DetectAsync(ct);
+        await SafeReturnMainUiAsync(ct);
 
         var events = run.Data.Events is { Recognized: true } recognized ? recognized : null;
         // 爆发期优先时危战会暂停首领，合成时不再为首领预留原粹
-        var burstPriority = param.EventPriority && param.Stygian.Enabled && events?.StygianBurst == StygianBurstState.Active;
+        var burstPriority = param.EventPriority && events?.StygianBurst == StygianBurstState.Active;
         if (!param.EventPriority && events?.Overflows.Count > 0)
         {
             Logger.LogInformation("{Name}：未开启优先满足活动，移涌活动不单独领取", TaskName);
@@ -341,7 +338,7 @@ public sealed class ResinPlanTask : ISoloTask<ResinPlanParam, ResinPlanData>
 
     /// <summary>
     /// 移涌领取：在活动适用的内容里先用原粹领取，把当天的双倍次数用掉；领取完成后后续阶段照常执行。
-    /// 前提不满足（对应子任务未开启、没有可用的祝圣秘境、双倍已用完）时记为跳过并写明原因。
+    /// 活动领取独立于常规子任务开关；没有可用秘境或双倍已用完时记为跳过并写明原因。
     /// </summary>
     /// <param name="param">体力计划参数。</param>
     /// <param name="run">运行状态。</param>
@@ -358,12 +355,6 @@ public sealed class ResinPlanTask : ISoloTask<ResinPlanParam, ResinPlanData>
                 var leyLineParam = param.LeyLine.Param;
                 var step = run.AddStep(ResinPlanStage.Event, $"{name}·地脉花", AutoLeyLineOutcropTask.TaskId,
                     $"{leyLineParam.Country}·{leyLineParam.LeyLineOutcropType}");
-                if (!param.LeyLine.Enabled)
-                {
-                    Skip(step, ResinPlanReasons.EventTaskDisabled, $"{name}需要开启自动地脉花，本次不单独领取。");
-                    return;
-                }
-
                 if (await PlanOverflowUsageAsync(param, run, step, overflow, ct) is not { } usage)
                 {
                     return;
@@ -382,12 +373,6 @@ public sealed class ResinPlanTask : ISoloTask<ResinPlanParam, ResinPlanData>
                 var step = run.AddStep(ResinPlanStage.Event, follow ? $"{name}·秘境养成" : $"{name}·指定秘境", AutoDomainTask.TaskId,
                     follow ? AutoDomainTask.TrainingGuideOption : chosen);
                 step.RewardsRecognized = true;
-                if (!param.Domain.Enabled)
-                {
-                    Skip(step, ResinPlanReasons.EventTaskDisabled, $"{name}需要开启自动秘境，本次不单独领取。");
-                    return;
-                }
-
                 if (!follow && !IsMaterialDomain(chosen))
                 {
                     Skip(step, ResinPlanReasons.EventDomainMissing,
@@ -416,12 +401,6 @@ public sealed class ResinPlanTask : ISoloTask<ResinPlanParam, ResinPlanData>
                 var step = run.AddStep(ResinPlanStage.Event, $"{name}·祝圣秘境", AutoDomainTask.TaskId,
                     follow ? TrainingGuideDomainOptions.FollowTrainingPlanOption : chosen);
                 step.RewardsRecognized = true;
-                if (!param.Domain.Enabled)
-                {
-                    Skip(step, ResinPlanReasons.EventTaskDisabled, $"{name}需要开启自动秘境，本次不单独领取。");
-                    return;
-                }
-
                 if (!follow && !IsBlessDomain(chosen))
                 {
                     Skip(step, ResinPlanReasons.EventDomainMissing,
@@ -499,12 +478,6 @@ public sealed class ResinPlanTask : ISoloTask<ResinPlanParam, ResinPlanData>
     {
         var stygianParam = param.Stygian.Param;
         var step = run.AddStep(ResinPlanStage.Event, "紊乱爆发期·幽境危战", AutoStygianOnslaughtTask.TaskId, $"首领 {stygianParam.BossNum}");
-        if (!param.Stygian.Enabled)
-        {
-            Skip(step, ResinPlanReasons.EventTaskDisabled, "紊乱爆发期需要开启自动幽境危战，本次不优先使用树脂。");
-            return false;
-        }
-
         var usage = await PlanUsageAsync(run, step, ResinPlanBudget.MinClaimPoints,
             stock => ResinPlanBudget.BuildClaimUsage(run.Remaining, stock), ct);
         if (usage is null)
@@ -551,7 +524,7 @@ public sealed class ResinPlanTask : ISoloTask<ResinPlanParam, ResinPlanData>
     }
 
     /// <summary>
-    /// 移涌领取的前提是否满足：对应子任务已开启；指定了移涌活动秘境时，秘境类型须与活动一致。
+    /// 移涌领取不受常规子任务开关限制；指定了移涌活动秘境时，秘境类型须与活动一致。
     /// 祝圣移涌跟随培养计划时，提升指南中有没有圣遗物秘境要到领取时才知道，这里按会领取预留。
     /// </summary>
     /// <param name="param">体力计划参数。</param>
@@ -562,12 +535,10 @@ public sealed class ResinPlanTask : ISoloTask<ResinPlanParam, ResinPlanData>
         var domain = param.Domain.Param;
         return kind switch
         {
-            ResinPlanOverflowEvent.LeyLineOverflow => param.LeyLine.Enabled,
-            ResinPlanOverflowEvent.MaterialOverflow => param.Domain.Enabled
-                && OverflowDomainName(domain.MaterialOverflowDomainName) is var material
+            ResinPlanOverflowEvent.LeyLineOverflow => true,
+            ResinPlanOverflowEvent.MaterialOverflow => OverflowDomainName(domain.MaterialOverflowDomainName) is var material
                 && (material.Length == 0 || IsMaterialDomain(material)),
-            ResinPlanOverflowEvent.BlessingOverflow => param.Domain.Enabled
-                && OverflowDomainName(domain.BlessingOverflowDomainName) is var blessing
+            ResinPlanOverflowEvent.BlessingOverflow => OverflowDomainName(domain.BlessingOverflowDomainName) is var blessing
                 && (blessing.Length == 0 || IsBlessDomain(blessing)),
             _ => false
         };

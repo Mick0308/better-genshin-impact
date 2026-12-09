@@ -20,7 +20,8 @@ public class ResinPlanParam
     public bool CraftCondensedFirst { get; set; }
 
     /// <summary>
-    /// 是否优先满足活动：识别到移涌活动时先在活动适用的内容里用原粹领取当天的双倍；
+    /// 是否优先满足活动：活动始终识别，开启后独立于常规子任务开关执行，并沿用对应子任务设置。
+    /// 识别到移涌活动时先预留原粹并领取当天的双倍；
     /// 紊乱爆发期进行中时幽境危战优先使用树脂，并暂停首领与秘境养成。默认开启。
     /// </summary>
     public bool EventPriority { get; set; } = true;
