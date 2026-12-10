@@ -860,6 +860,9 @@ public sealed partial class PuloniaTaskService : IPuloniaTaskService, IAsyncDisp
                 ? $"正在执行“{task.Name}”（第 {attempt}/{maxAttempts} 次）。"
                 : $"正在执行“{task.Name}”。");
             var startedAt = DateTimeOffset.UtcNow;
+            _logger.LogInformation("------------------------------");
+            _logger.LogInformation("→ 开始执行{Type}: {Name}（第 {Attempt}/{MaxAttempts} 次，节点 {Address}）",
+                task.TaskType == "javascript" ? "JS脚本" : "任务", task.Name, attempt, maxAttempts, task.TaskAddress);
             PuloniaTaskOutcome? outcome = null;
             Exception? failure = null;
             var nodeTimedOut = false;
@@ -912,6 +915,14 @@ public sealed partial class PuloniaTaskService : IPuloniaTaskService, IAsyncDisp
                     failure = ex;
                 }
             }
+            finally
+            {
+                // 与旧配置组一致：异常和取消时也保留结束边界，便于定位节点内的日志。
+                var elapsed = DateTimeOffset.UtcNow - startedAt;
+                _logger.LogInformation("→ 任务执行结束: {Name}, 耗时: {Minutes}分{Seconds:0.000}秒",
+                    task.Name, (int)elapsed.TotalMinutes, elapsed.Seconds + elapsed.Milliseconds / 1000d);
+                _logger.LogInformation("------------------------------");
+            }
 
             var finished = executorFinishedAt ?? DateTimeOffset.UtcNow;
             var succeeded = failure is null && !nodeTimedOut && outcome?.IsSuccess == true;
@@ -925,6 +936,9 @@ public sealed partial class PuloniaTaskService : IPuloniaTaskService, IAsyncDisp
                 ? PuloniaTaskNodeStatus.TimedOut
                 : skipped ? PuloniaTaskNodeStatus.Skipped
                 : succeeded ? PuloniaTaskNodeStatus.Succeeded : PuloniaTaskNodeStatus.Failed;
+            if (!succeeded && !skipped)
+                _logger.LogWarning("任务 {Name} 第 {Attempt}/{MaxAttempts} 次执行失败：{Reason}",
+                    task.Name, attempt, maxAttempts, message);
             var resultData = outcome is null ? new JObject() : (JObject)outcome.Data.DeepClone();
             if (routeData is not null)
                 foreach (var property in routeData.Properties()) resultData[property.Name] = property.Value.DeepClone();
