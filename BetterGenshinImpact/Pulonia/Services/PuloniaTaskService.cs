@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using BetterGenshinImpact.Pulonia.Executors;
 using BetterGenshinImpact.Pulonia.Models;
 using BetterGenshinImpact.Service;
+using BetterGenshinImpact.Service.Notification;
+using BetterGenshinImpact.Service.Notification.Model.Enum;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Newtonsoft.Json.Linq;
@@ -674,10 +676,20 @@ public sealed partial class PuloniaTaskService : IPuloniaTaskService, IAsyncDisp
         using var runCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             state.Cancellation.Token, timeoutCancellation.Token, _shutdown.Token);
         Exception? error = null;
+        PuloniaTaskPlan? notificationPlan = null;
         try
         {
             // 含游戏节点的运行在执行第一个节点前确定运行账户（跟随当前账户或指定账户）
             await PrepareRunAccountAsync(state, runCancellation.Token).ConfigureAwait(false);
+            // 沿用旧配置组/一条龙事件及用户已有订阅；单节点运行不发送整份计划通知。
+            if (state.Request.TargetTaskId is null
+                && state.Snapshot.PlanJsonById.TryGetValue(state.Snapshot.PlanId, out var notificationPlanJson))
+            {
+                notificationPlan = PuloniaTaskJson.Read<PuloniaTaskPlan>(notificationPlanJson);
+                var isDragon = notificationPlan.Purpose == PuloniaTaskPlanPurpose.OneDragon;
+                Notify.Event(isDragon ? NotificationEvent.DragonStart : NotificationEvent.GroupStart)
+                    .Success(isDragon ? "一条龙启动" : $"配置组{notificationPlan.Name}启动");
+            }
             // 节点失败的结论记录在运行状态中，根节点返回的编排信号不再参与最终判定。
             await ExecuteTaskAsync(state, state.Snapshot.RootTask, runCancellation.Token).ConfigureAwait(false);
         }
@@ -702,6 +714,17 @@ public sealed partial class PuloniaTaskService : IPuloniaTaskService, IAsyncDisp
             state.FinishedAt = DateTimeOffset.UtcNow;
         }
         await CompleteStateAsync(state).ConfigureAwait(false);
+        // 取消不发成功结束通知；失败复用任务错误事件，不增加新的通知设置。
+        if (status == PuloniaTaskRunStatus.Succeeded && notificationPlan is not null)
+        {
+            var isDragon = notificationPlan.Purpose == PuloniaTaskPlanPurpose.OneDragon;
+            Notify.Event(isDragon ? NotificationEvent.DragonEnd : NotificationEvent.GroupEnd)
+                .Success(isDragon ? "一条龙和配置组任务结束" : $"配置组{notificationPlan.Name}结束");
+        }
+        else if (status is PuloniaTaskRunStatus.Failed or PuloniaTaskRunStatus.TimedOut or PuloniaTaskRunStatus.NeedsAttention)
+        {
+            Notify.Event(NotificationEvent.TaskError).Error(message);
+        }
     }
 
     /// <summary>
