@@ -7,6 +7,9 @@ using BetterGenshinImpact.Core.Recognition;
 using BetterGenshinImpact.Core.Simulator.Extensions;
 using BetterGenshinImpact.GameTask.Common;
 using BetterGenshinImpact.GameTask.Common.Job;
+using BetterGenshinImpact.GameTask.Common.BgiVision;
+using Microsoft.Extensions.Logging;
+using BetterGenshinImpact.GameTask.I18n;
 using static BetterGenshinImpact.GameTask.Common.TaskControl;
 
 namespace BetterGenshinImpact.GameTask.AutoDomain;
@@ -30,10 +33,10 @@ public partial class AutoDomainTask
         return name.Replace("菫色之庭", "堇色之庭").Replace("董色之庭", "堇色之庭");
     }
 
-    // 提升指南目前按简体中文界面识别；失败时停止，不回退到另一个秘境。
+    /// <summary>等待目标文字出现后点击；失败时停止，不回退到另一个秘境。</summary>
     private async Task ClickGuideText(string text, double x, double y, double w, double h)
     {
-        for (var attempt = 0; attempt < 12; attempt++)
+        for (var attempt = 0; attempt < 24; attempt++)
         {
             _ct.ThrowIfCancellationRequested();
             using var screen = _runtime.CaptureToRectArea();
@@ -45,7 +48,7 @@ public partial class AutoDomainTask
                 if (match != null)
                 {
                     match.Click();
-                    await _runtime.Delay(700, _ct);
+                    await _runtime.Delay(1500, _ct);
                     return;
                 }
             }
@@ -55,17 +58,32 @@ public partial class AutoDomainTask
             }
             await _runtime.Delay(300, _ct);
         }
-        throw new InvalidOperationException($"提升指南：未找到{text}，请检查游戏语言和界面");
+        throw new TimeoutException($"提升指南：未找到{text}，请检查游戏语言和界面");
     }
 
     /// <summary>返回主界面后打开冒险之证的秘境提升指南页。</summary>
     private async Task OpenTrainingGuide()
     {
-        await new ReturnMainUiTask(_runtime).Start(_ct);
-        InputHub.Foreground.SimulateAction(GIActions.OpenAdventurerHandbook);
-        await _runtime.Delay(1000, _ct);
-        await ClickGuideText("秘境", 0.1, 0.2, 0.1, 0.6);
-        await ClickGuideText("提升指南", 0.2, 0.17, 0.18, 0.15);
+        // 只重试导航，不重新执行秘境，也不改变本轮培养目标和树脂预算。
+        for (var attempt = 1; attempt <= 2; attempt++)
+        {
+            try
+            {
+                await new ReturnMainUiTask(_runtime).Start(_ct);
+                if (!await Bv.WaitForMainUi(_runtime, _ct))
+                    throw new TimeoutException("提升指南：未确认返回主界面");
+                await _runtime.Delay(2000, _ct);
+                InputHub.Foreground.SimulateAction(GIActions.OpenAdventurerHandbook);
+                await _runtime.Delay(2500, _ct);
+                await ClickGuideText(GameTextService.Instance.Get(GameTextKeys.Handbook.Domains, _taskParam.GameCultureInfo.Name), 0.1, 0.2, 0.1, 0.6);
+                await ClickGuideText(GameTextService.Instance.Get(GameTextKeys.Handbook.TrainingGuide, _taskParam.GameCultureInfo.Name), 0.2, 0.17, 0.18, 0.15);
+                return;
+            }
+            catch (TimeoutException ex) when (attempt < 2)
+            {
+                Logger.LogWarning("{Reason}；返回主界面后重新打开冒险之证一次", ex.Message);
+            }
+        }
     }
 
 }

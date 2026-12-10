@@ -7,6 +7,15 @@ namespace BetterGenshinImpact.GameTask.I18n;
 /// </summary>
 public static class GameTextKeys
 {
+    /// <summary>冒险之证导航文字。</summary>
+    public static class Handbook
+    {
+        /// <summary>秘境</summary>
+        public const string Domains = "Handbook.Domains";
+        /// <summary>提升指南</summary>
+        public const string TrainingGuide = "Handbook.TrainingGuide";
+    }
+
     public static class Common
     {
         /// <summary>复苏</summary>
