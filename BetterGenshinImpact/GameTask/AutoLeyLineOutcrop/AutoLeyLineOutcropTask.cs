@@ -21,6 +21,7 @@ using BetterGenshinImpact.GameTask.AutoFight.Script;
 using BetterGenshinImpact.GameTask.Common;
 using BetterGenshinImpact.GameTask.Common.BgiVision;
 using BetterGenshinImpact.GameTask.Common.Job;
+using BetterGenshinImpact.GameTask.I18n;
 using BetterGenshinImpact.GameTask.Common.Reward;
 using BetterGenshinImpact.GameTask.Common.Map.Maps.Base;
 using BetterGenshinImpact.GameTask;
@@ -165,7 +166,7 @@ public class AutoLeyLineOutcropTask : ISoloTask<AutoLeyLineOutcropParam, ResinCl
     private const int MaxRecheckCount = 3;
     private const int MaxConsecutiveFailures = 5;
     private const int MaxCountryScrollAttempts = 8;
-    private const int CountryScrollDelayMs = 250;
+    private const int CountryScrollDelayMs = 700;
     private const double CountryListLeftRatio = 0.55;
     private const double CountryListTopRatio = 0.15;
     private const double CountryListRightRatio = 0.95;
@@ -2329,14 +2330,35 @@ public class AutoLeyLineOutcropTask : ISoloTask<AutoLeyLineOutcropParam, ResinCl
         await CancelTrackingInMap();
     }
 
+    /// <summary>国家导航失败时，仅返回主界面重新打开一次冒险之证。</summary>
     private async Task OpenLeyLineOutcropCountryInHandbook(string country, string type)
     {
+        for (var attempt = 1; attempt <= 2; attempt++)
+        {
+            try
+            {
+                await OpenLeyLineOutcropCountryOnce(country, type);
+                return;
+            }
+            catch (TimeoutException ex) when (attempt < 2)
+            {
+                _logger.LogWarning("{Reason}；返回主界面后重新打开冒险之证一次", ex.Message);
+            }
+        }
+    }
+
+    /// <summary>沿用原有页面选择顺序，等待国家列表识别成功后继续。</summary>
+    private async Task OpenLeyLineOutcropCountryOnce(string country, string type)
+    {
         await _returnMainUiTask.Start(_ct);
-        await _runtime.Delay(1000, _ct);
+        if (!await Bv.WaitForMainUi(_runtime, _ct))
+            throw new TimeoutException("冒险之证导航：未确认返回主界面");
+        await _runtime.Delay(2000, _ct);
 
         InputHub.Foreground.SimulateAction(GIActions.OpenAdventurerHandbook);
         await _runtime.Delay(2500, _ct);
 
+        await WaitForHandbookNavigation();
         _runtime.GameRegion1080PPosClick(300, 550);
         await _runtime.Delay(1000, _ct);
         _runtime.GameRegion1080PPosClick(500, 200);
@@ -2358,6 +2380,33 @@ public class AutoLeyLineOutcropTask : ISoloTask<AutoLeyLineOutcropParam, ResinCl
         await _runtime.Delay(1000, _ct);
 
         await FindAndClickCountry(country);
+    }
+
+    /// <summary>确认冒险之证左侧页签已经出现，避免加载期间连续点击落在错误页面。</summary>
+    private async Task WaitForHandbookNavigation()
+    {
+        var text = GameTextService.Instance.Get(GameTextKeys.Handbook.Domains, _config.OtherConfig.GameCultureInfoName);
+        for (var attempt = 0; attempt < 16; attempt++)
+        {
+            _ct.ThrowIfCancellationRequested();
+            using var capture = _runtime.CaptureToRectArea();
+            var regions = capture.FindMulti(RecognitionObject.Ocr(
+                capture.Width * 0.1, capture.Height * 0.2, capture.Width * 0.1, capture.Height * 0.6));
+            try
+            {
+                if (regions.Any(r => r.Text.Replace(" ", "") == text))
+                {
+                    await _runtime.Delay(1000, _ct);
+                    return;
+                }
+            }
+            finally
+            {
+                foreach (var region in regions) region.Dispose();
+            }
+            await _runtime.Delay(500, _ct);
+        }
+        throw new TimeoutException("冒险之证导航页签尚未出现");
     }
 
     private async Task<bool> CheckBigMapOpened()
@@ -2384,6 +2433,7 @@ public class AutoLeyLineOutcropTask : ISoloTask<AutoLeyLineOutcropParam, ResinCl
             if (target != null)
             {
                 target.Click();
+                await _runtime.Delay(1000, _ct);
                 return;
             }
 
@@ -2403,7 +2453,7 @@ public class AutoLeyLineOutcropTask : ISoloTask<AutoLeyLineOutcropParam, ResinCl
         }
 
         _logger.LogWarning("冒险之证向下滚动{ScrollAttempts}次后仍未找到国家: {Country}", MaxCountryScrollAttempts, country);
-        throw new Exception($"冒险之证未找到国家: {country}");
+        throw new TimeoutException($"冒险之证未找到国家: {country}");
     }
 
     private static bool IsCountryOptionFullyVisible(Region region, ImageRegion capture)
