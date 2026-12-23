@@ -340,7 +340,7 @@
       "approach": [
         { "type": "pathing", "file": "pathing/normal/不灭衍生造物.json" }
       ],
-      "reposition": "last_point"
+      "reposition": "replay_approach"
     },
     {
       "name": "嵌合翼骏狮",

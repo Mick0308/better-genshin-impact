@@ -63,9 +63,20 @@ public class HtmlMask : IDisposable
     private readonly object _openedWindowsLock = new();
     private bool _disposed;
 
-    public HtmlMask(string workDir)
+    /// <summary>
+    /// 当前脚本的取消令牌，避免跨运行环境访问全局取消状态。
+    /// </summary>
+    private readonly CancellationToken _cancellationToken;
+
+    /// <summary>
+    /// 创建 HTML 遮罩接口，并绑定当前脚本的取消生命周期。
+    /// </summary>
+    /// <param name="workDir">脚本工作目录。</param>
+    /// <param name="cancellationToken">当前脚本的取消令牌。</param>
+    public HtmlMask(string workDir, CancellationToken cancellationToken = default)
     {
         _workDir = workDir;
+        _cancellationToken = cancellationToken;
     }
 
     #region 窗口管理
@@ -229,7 +240,7 @@ public class HtmlMask : IDisposable
     /// <param name="timeoutMs">超时毫秒，0表示无限等待</param>
     public async Task<string?> Request(string windowId, string url, string jsonData, int timeoutMs = 0)
     {
-        var ct = CancellationContext.Instance.Cts.Token;
+        var ct = _cancellationToken;
         ct.ThrowIfCancellationRequested();
 
         var requestId = Guid.NewGuid().ToString("N");
@@ -288,7 +299,7 @@ public class HtmlMask : IDisposable
     /// <param name="timeoutMs">超时毫秒，0表示无限等待</param>
     public async Task<string?> Receive(string windowId, int timeoutMs = 0)
     {
-        var ct = CancellationContext.Instance.Cts.Token;
+        var ct = _cancellationToken;
         ct.ThrowIfCancellationRequested();
 
         if (!_fromHtmlQueues.TryGetValue(windowId, out var queue))
